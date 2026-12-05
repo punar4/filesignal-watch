@@ -20,22 +20,40 @@ for (const p of portals) if (!/^https:\/\//.test(p.url)) throw new Error(`Portal
 const states = new Map(portals.map((p) => [p.id, new W.PortalState(p, { slowMs: Number(env.SLOW_MS || W.DEFAULTS.slowMs) })]));
 const events = []; // last 50 alerts, for the dashboard
 
-function loadPending() {
-  const f = fs.existsSync(PENDING_FILE) ? PENDING_FILE : path.join(ROOT, 'config', 'pending.sample.csv');
-  try { return { rows: W.parsePending(fs.readFileSync(f, 'utf8')), sample: f.endsWith('sample.csv') }; } catch (e) { return { rows: [], sample: false }; }
-}
 const today = () => new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10); // IST date
+// Your own pending.csv if present; otherwise a fictional sample whose due dates follow today's calendar
+function loadPending() {
+  if (fs.existsSync(PENDING_FILE)) {
+    try { return { rows: W.parsePending(fs.readFileSync(PENDING_FILE, 'utf8')), sample: false }; } catch (e) { return { rows: [], sample: false }; }
+  }
+  return { rows: W.sampleFilings(today()), sample: true };
+}
+// Announced maintenance windows (optional config/maintenance.json)
+const MAINT_FILE = path.join(ROOT, 'config', 'maintenance.json');
+function loadMaintenance() {
+  if (!fs.existsSync(MAINT_FILE)) return [];
+  try { return W.parseMaintenance(fs.readFileSync(MAINT_FILE, 'utf8')); } catch (e) { return []; }
+}
+// Quiet hours (IST). Default 00:00–07:00; set QUIET_HOURS=off to always alert.
+const QUIET = /^off$/i.test(env.QUIET_HOURS || '') ? null : W.parseQuiet(env.QUIET_HOURS || '00:00-07:00');
+const QUIET_OVERRIDE_DAYS = Number(env.QUIET_OVERRIDE_DAYS ?? 1);
 
 async function tick(portal) {
   const check = await W.checkOnce(portal, { slowMs: Number(env.SLOW_MS || W.DEFAULTS.slowMs) });
   const st = states.get(portal.id);
-  const ev = st.feed(check);
-  if (ev) {
-    const text = W.message(ev, loadPending().rows, today());
-    events.unshift({ t: Date.now(), portal: portal.name, type: ev.type, text });
-    events.length = Math.min(events.length, 50);
-    await notify(text);
-  }
+  const now = Date.now();
+  const pending = loadPending().rows;
+  const announced = W.windowFor(portal.id, loadMaintenance(), now);
+  let ev = st.feed(check, now);
+  let decision = null;
+  if (ev) decision = W.quietDecision(ev, st, { pending, today: today(), now, quiet: QUIET, overrideDays: QUIET_OVERRIDE_DAYS, announced });
+  else if (W.lateDownDue(st, { now, quiet: QUIET, announced })) { ev = { type: 'still_down', portal, check, downSince: st.downSince }; decision = { send: true, note: 'outage outlasted quiet hours' }; }
+  if (!ev) return;
+  if (ev.type === 'went_down' || ev.type === 'still_down') st.downAlertSent = st.downAlertSent || decision.send;
+  const text = W.message(ev, pending, today());
+  events.unshift({ t: now, portal: portal.name, type: ev.type, text, sent: decision.send, note: decision.note || '' });
+  events.length = Math.min(events.length, 50);
+  if (decision.send) await notify(text);
 }
 
 function schedule(portal, i) {
@@ -47,21 +65,36 @@ function schedule(portal, i) {
   setTimeout(run, i * 4000); // stagger portals at startup
 }
 
-function status() {
+// A dashboard without DASH_PASSWORD is public. Real client names (from config/pending.csv)
+// must not leak there, so they are replaced with neutral labels. The sample data is fictional.
+function maskClients(rows) {
+  const map = new Map();
+  for (const r of rows) if (!map.has(r.client)) map.set(r.client, `Client ${map.size + 1}`);
+  return map;
+}
+
+function status({ isPublic = !env.DASH_PASSWORD } = {}) {
   const pending = loadPending();
+  const mask = isPublic && !pending.sample ? maskClients(pending.rows) : null;
+  // longest names first, so 'Sunrise Foods Pvt Ltd' is replaced before a shorter name inside it
+  const hide = (txt) => { if (!mask) return txt; let t = String(txt); for (const [real, label] of [...mask].sort((x, y) => y[0].length - x[0].length)) if (real && real.length > 1) t = t.split(real).join(label); return t; };
   return {
+    masked: !!mask,
+    maintenance: loadMaintenance().filter((w) => w.to > Date.now() && w.from < Date.now() + 7 * 864e5)
+      .map((w) => ({ portal: w.portal === '*' ? 'All portals' : (portals.find((p) => p.id === w.portal) || { name: w.portal }).name, from: w.from, to: w.to, note: w.note, active: Date.now() >= w.from })),
     now: new Date().toISOString(), intervalSec: INTERVAL_SEC, pendingIsSample: pending.sample,
+    quiet: QUIET ? { label: QUIET.label, active: W.inQuiet(Date.now(), QUIET), overrideDays: QUIET_OVERRIDE_DAYS } : null,
     portals: portals.map((p) => {
       const s = states.get(p.id);
-      return { id: p.id, name: p.name, url: p.url, state: s.state, since: s.since, last: s.last, uptime24h: s.uptime(), history: s.history.slice(-120).map((h) => [h.t, h.result, h.ms]), pending: W.pendingFor(p, pending.rows, today()) };
+      return { id: p.id, name: p.name, url: p.url, state: s.state, since: s.since, downSince: s.state === 'down' ? s.downSince : null, lastOutage: s.lastOutage, last: s.last, uptime24h: s.uptime(), history: s.history.slice(-120).map((h) => [h.t, h.result, h.ms]), pending: W.pendingFor(p, pending.rows, today()).map((x) => (mask ? { ...x, client: mask.get(x.client) || 'Client' } : x)) };
     }),
-    events,
+    events: mask ? events.map((e) => ({ ...e, text: hide(e.text), note: hide(e.note) })) : events,
   };
 }
 
 // --- dashboard server ---
 const SEC = {
-  'content-security-policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+  'content-security-policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
   'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'x-frame-options': 'DENY',
   'strict-transport-security': 'max-age=31536000', 'cache-control': 'no-store',
 };
@@ -85,6 +118,14 @@ function createServer() {
     if (url === '/health') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end('{"ok":true}'); }
     if (!authorised(req)) { res.writeHead(401, { 'www-authenticate': 'Basic realm="FileSignal Watch"' }); return res.end('Login required'); }
     if (url === '/api/status') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify(status())); }
+    const font = /^\/fonts\/([a-z0-9-]+\.woff2)$/.exec(url);
+    if (font) {
+      const fp = path.join(ROOT, 'public', 'fonts', font[1]);
+      if (!fs.existsSync(fp)) { res.writeHead(404); return res.end('Not found'); }
+      res.setHeader('cache-control', 'public, max-age=31536000, immutable');
+      res.writeHead(200, { 'content-type': 'font/woff2' });
+      return fs.createReadStream(fp).pipe(res);
+    }
     const f = FILES[url];
     if (!f) { res.writeHead(404); return res.end('Not found'); }
     res.writeHead(200, { 'content-type': f[1] });

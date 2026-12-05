@@ -103,3 +103,135 @@ test('email and WhatsApp channels send the right requests, without leaking keys'
   assert.equal(sent[1].body.template.name, 'portal_alert');
   assert.equal(sent[1].body.template.components[0].parameters[0].text, '🟢 GST portal is back up | line 2');
 });
+
+test('sample filings follow the calendar and never show as overdue', () => {
+  for (let d = Date.UTC(2026, 0, 1); d < Date.UTC(2028, 0, 1); d += 86400000) {
+    const today = new Date(d).toISOString().slice(0, 10);
+    const rows = W.sampleFilings(today);
+    assert.equal(rows.length, 6);
+    for (const r of rows) {
+      const days = (Date.parse(r.due) - Date.parse(today)) / 86400000;
+      assert.ok(days >= 0 && days <= 125, `${today} ${r.ret} due ${r.due}`);
+    }
+    assert.equal(rows[0].due.slice(8), '20'); // GSTR-3B on the 20th
+  }
+  const r = W.sampleFilings('2026-12-05');
+  assert.equal(r[0].due, '2026-12-20'); assert.equal(r[0].period, 'Nov 2026');
+  assert.equal(r[4].due, '2026-12-07'); // TDS deposit
+  assert.equal(W.sampleFilings('2026-12-21')[0].due, '2027-01-20');
+  assert.equal(r[5].due, '2027-01-31'); assert.equal(r[5].period, 'Q3 2026-27');
+});
+
+test('quiet hours: night outages stay silent, deadlines and long outages still alert', () => {
+  const q = W.parseQuiet('00:00-07:00');
+  const ist = (h, m = 0, day = 7) => Date.UTC(2026, 11, day, h, m) - 330 * 60000; // IST wall time -> UTC ms
+  assert.ok(W.inQuiet(ist(1), q)); assert.ok(!W.inQuiet(ist(9), q));
+  const wrap = W.parseQuiet('23:00-06:00');
+  assert.ok(W.inQuiet(ist(23, 30), wrap) && W.inQuiet(ist(2), wrap) && !W.inQuiet(ist(12), wrap));
+  assert.equal(W.parseQuiet('nonsense'), null);
+
+  const c = (result) => ({ result, ms: 500, reason: result });
+  const far = [{ client: 'A', ret: 'GSTR-3B', period: 'Nov', due: '2026-12-20', status: 'ready' }];
+  const opts = (now, pending = far) => ({ pending, today: '2026-12-07', now, quiet: q });
+
+  // 1. routine night outage: down at 1:00, back at 6:00 -> nothing sent
+  let s = new W.PortalState(P()); s.feed(c('up'), ist(0)); s.feed(c('up'), ist(0, 3));
+  s.feed(c('down'), ist(1)); let ev = s.feed(c('down'), ist(1, 3));
+  assert.equal(ev.type, 'went_down'); assert.equal(s.downSince, ist(1));
+  assert.equal(W.quietDecision(ev, s, opts(ist(1, 3))).send, false);
+  s.feed(c('up'), ist(6)); ev = s.feed(c('up'), ist(6, 3));
+  assert.equal(ev.type, 'recovered');
+  assert.equal(W.quietDecision(ev, s, opts(ist(6, 3))).send, false);
+  assert.deepEqual(s.lastOutage, { from: ist(1), to: ist(6, 3) });
+
+  // 2. outage that runs past quiet hours -> one late alert at 8:01+, then recovery is sent
+  s = new W.PortalState(P()); s.feed(c('up'), ist(0)); s.feed(c('up'), ist(0, 3));
+  s.feed(c('down'), ist(2)); ev = s.feed(c('down'), ist(2, 3));
+  assert.equal(W.quietDecision(ev, s, opts(ist(2, 3))).send, false);
+  assert.equal(W.lateDownDue(s, { now: ist(7, 30), quiet: q }), false); // within grace
+  assert.equal(W.lateDownDue(s, { now: ist(8, 5), quiet: q }), true);
+  s.downAlertSent = true;
+  assert.match(W.message({ type: 'still_down', portal: P(), check: c('down'), downSince: s.downSince }, [], '2026-12-07'), /down since 2:00 am/);
+  s.feed(c('up'), ist(10)); ev = s.feed(c('up'), ist(10, 3));
+  assert.equal(W.quietDecision(ev, s, opts(ist(10, 3))).send, true);
+
+  // 3. a filing due today overrides quiet hours
+  s = new W.PortalState(P()); s.feed(c('up'), ist(0)); s.feed(c('up'), ist(0, 3));
+  s.feed(c('down'), ist(1)); ev = s.feed(c('down'), ist(1, 3));
+  const dueToday = [{ client: 'A', ret: 'GSTR-3B', period: 'Nov', due: '2026-12-07', status: 'ready' }];
+  assert.equal(W.quietDecision(ev, s, opts(ist(1, 3), dueToday)).send, true);
+
+  // 4. daytime outages always alert
+  s = new W.PortalState(P()); s.feed(c('up'), ist(12)); s.feed(c('up'), ist(12, 3));
+  s.feed(c('down'), ist(14)); ev = s.feed(c('down'), ist(14, 3));
+  assert.equal(W.quietDecision(ev, s, opts(ist(14, 3))).send, true);
+  assert.equal(W.quietDecision(ev, s, { ...opts(ist(1)), quiet: null }).send, true); // quiet hours off
+});
+
+test('public dashboard hides real client names; password-protected one shows them', () => {
+  const fs = require('fs'); const path = require('path');
+  const f = path.join(__dirname, '..', 'config', 'pending.csv');
+  const due = new Date(Date.now() + 2 * 864e5).toISOString().slice(0, 10);
+  fs.writeFileSync(f, `client,return,period,due_date,status\nSecret Client Pvt Ltd,GSTR-3B,Nov 2026,${due},ready\n`);
+  try {
+    delete require.cache[require.resolve('../src/server.js')];
+    const S = require('../src/server.js');
+    const pub = JSON.stringify(S.status({ isPublic: true }));
+    assert.ok(!pub.includes('Secret Client'), 'real name leaked on public dashboard');
+    assert.ok(pub.includes('Client 1'));
+    assert.ok(JSON.stringify(S.status({ isPublic: false })).includes('Secret Client Pvt Ltd'));
+  } finally { fs.unlinkSync(f); }
+});
+
+test('fonts are served with a strict CSP and no path traversal', async () => {
+  const S = require('../src/server.js');
+  const srv = S.createServer().listen(0); await new Promise((r) => srv.once('listening', r));
+  const base = `http://127.0.0.1:${srv.address().port}`;
+  try {
+    const r = await fetch(base + '/fonts/plus-jakarta-sans-latin-400-normal.woff2');
+    assert.equal(r.status, 200); assert.equal(r.headers.get('content-type'), 'font/woff2');
+    assert.match(r.headers.get('content-security-policy'), /font-src 'self'/);
+    assert.equal((await fetch(base + '/fonts/..%2fsrc%2fserver.js')).status, 404);
+    assert.equal((await fetch(base + '/fonts/../package.json')).status, 404);
+  } finally { srv.close(); }
+});
+
+test('multi-step checks: home page up but a filing step broken counts as down, with the step named', async () => {
+  const pages = { '/': [200, '<html>Login</html>'], '/captcha': [500, 'err'], '/tmpl': [200, '<div>Unable to load template</div>'], '/ok': [200, 'fine'] };
+  const fakeFetch = async (url) => { const [status, body] = pages[new URL(url).pathname]; return { status, text: async () => body }; };
+  const base = 'http://x';
+  const broken = await W.checkOnce({ url: base + '/', steps: [{ name: 'Captcha service', url: base + '/captcha' }] }, {}, fakeFetch);
+  assert.equal(broken.result, 'down');
+  assert.match(broken.reason, /^Captcha service failed: Server error 500/);
+  const errPage = await W.checkOnce({ url: base + '/tmpl' }, {}, fakeFetch);
+  assert.equal(errPage.result, 'down');
+  assert.match(errPage.reason, /Error page/);
+  const missing = await W.checkOnce({ url: base + '/ok', expect: 'login' }, {}, fakeFetch);
+  assert.equal(missing.result, 'down');
+  const fine = await W.checkOnce({ url: base + '/', expect: 'login', steps: [{ name: 'Step', url: base + '/ok' }] }, {}, fakeFetch);
+  assert.equal(fine.result, 'up');
+  assert.match(fine.reason, /All 2 steps/);
+});
+
+test('announced maintenance: banner data parsed safely, outages inside the window stay silent', () => {
+  const now = Date.parse('2026-12-06T18:00:00Z');
+  const ws = W.parseMaintenance(JSON.stringify([
+    { portal: 'gst', from: '2026-12-06T17:30:00Z', to: '2026-12-06T23:30:00Z', note: 'GSTN upgrade <script>' },
+    { portal: 'itd', from: 'bad', to: 'bad' },
+  ]));
+  assert.equal(ws.length, 1);
+  assert.ok(!ws[0].note.includes('<'));
+  const portal = { id: 'gst', name: 'GST', returns: ['GSTR-3B'] };
+  const win = W.windowFor('gst', ws, now);
+  assert.ok(win);
+  assert.equal(W.windowFor('itd', ws, now), null);
+  const st = new W.PortalState(portal);
+  const far = [{ client: 'A', ret: 'GSTR-3B', period: 'Nov 2026', due: '2026-12-20', status: 'ready' }];
+  const d1 = W.quietDecision({ type: 'went_down', portal }, st, { pending: far, today: '2026-12-06', now, quiet: null, announced: win });
+  assert.equal(d1.send, false);
+  assert.match(d1.note, /announced maintenance \(GSTN upgrade/);
+  const near = [{ client: 'A', ret: 'GSTR-3B', period: 'Nov 2026', due: '2026-12-06', status: 'ready' }];
+  assert.equal(W.quietDecision({ type: 'went_down', portal }, st, { pending: near, today: '2026-12-06', now, quiet: null, announced: win }).send, true);
+  st.state = 'down'; st.downAlertSent = false;
+  assert.equal(W.lateDownDue(st, { now, quiet: W.parseQuiet('00:00-07:00'), announced: win }), false);
+});
