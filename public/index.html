@@ -1,20 +1,96 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>FileSignal Watch</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Ccircle cx=%2216%22 cy=%2216%22 r=%2214%22 fill=%22%231f7a4d%22/%3E%3C/svg%3E">
-<link rel="stylesheet" href="/dash.css">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="description" content="Live status of the GST, income tax and TRACES portals, with alerts when one goes down or comes back.">
+  <title>FileSignal Watch · Tax portal status and alerts</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Ccircle cx=%2216%22 cy=%2216%22 r=%2214%22 fill=%22%2310b981%22/%3E%3Cpath d=%22M10 16l4 4 8-8%22 stroke=%22%23ffffff%22 stroke-width=%223%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22 fill=%22none%22/%3E%3C/svg%3E">
+  <link rel="preload" href="/fonts/plus-jakarta-sans-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/plus-jakarta-sans-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/dash.css?v=4">
 </head>
 <body>
-<header><b>FileSignal Watch</b><span>GST, income tax and TRACES portals, checked every few minutes. Alerts go out the moment one comes back.</span></header>
-<main>
-  <h1 id="headline">Checking portals…</h1>
-  <div id="cards" class="cards"></div>
-  <section><h2>Recent alerts</h2><div id="events" class="events"><p class="muted">No alerts yet. You'll see "down" and "back up" messages here, exactly as sent.</p></div></section>
-  <p class="muted" id="foot"></p>
+
+<header class="app-header">
+  <div class="wrap header-inner">
+    <div class="brand-group">
+      <div class="brand-mark" aria-hidden="true">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>
+      </div>
+      <div class="brand-text">
+        <div class="brand-title">FileSignal <span class="accent">Watch</span></div>
+        <div class="brand-sub">Tax portal status and alerts</div>
+      </div>
+    </div>
+
+    <div class="header-actions">
+      <div class="poll-badge" title="The page refreshes every 15 seconds">
+        <span class="pulse-radar" aria-hidden="true"></span>
+        <span id="pollStatus">Connecting…</span>
+      </div>
+      <a href="https://filesignal.onrender.com" target="_blank" rel="noopener" class="btn-ghost companion-link">
+        <span>FileSignal Ready</span>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+      </a>
+    </div>
+  </div>
+</header>
+
+<main class="wrap main-content">
+
+  <div class="status-banner" id="statusBanner" data-state="unknown" role="status" aria-live="polite">
+    <div class="status-banner-content">
+      <div class="status-icon" id="statusIcon" aria-hidden="true"></div>
+      <div>
+        <div class="status-subtitle">Right now</div>
+        <h1 id="headline" class="status-headline">Checking portals…</h1>
+      </div>
+    </div>
+  </div>
+
+  <div id="maint" class="maint-list" aria-live="polite"></div>
+
+  <section class="portals-section" aria-labelledby="h-portals">
+    <div class="section-header">
+      <div>
+        <h2 id="h-portals">Portals</h2>
+        <p>Response time, the last checks and how often each portal was reachable today. Filings due on each portal are listed under it.</p>
+      </div>
+      <div class="legend-pills" aria-hidden="true">
+        <span class="legend-pill"><i class="dot up"></i> Up</span>
+        <span class="legend-pill"><i class="dot slow"></i> Slow (&gt;8s)</span>
+        <span class="legend-pill"><i class="dot down"></i> Down or maintenance</span>
+      </div>
+    </div>
+    <div id="cards" class="cards-grid"></div>
+  </section>
+
+  <section class="events-section" aria-labelledby="h-events">
+    <div class="section-header">
+      <div>
+        <h2 id="h-events">Alerts</h2>
+        <p>Every "down" and "back up" message, exactly as sent. Night-time outages during quiet hours are held back unless a filing is due.</p>
+      </div>
+    </div>
+    <div id="events" class="events-list">
+      <p class="muted empty">No alerts yet. A portal has to fail two checks in a row before a "down" alert, so brief blips don't wake anyone.</p>
+    </div>
+  </section>
+
+  <div class="meta-footer">
+    <p class="muted" id="foot"></p>
+  </div>
 </main>
-<script src="/dash.js"></script>
+
+<footer class="app-footer">
+  <div class="wrap footer-inner">
+    <div><strong>FileSignal Watch</strong> · One ordinary page request per check. No logins, no credentials.</div>
+    <div><a href="https://github.com/punar4/filesignal-watch" target="_blank" rel="noopener">Source</a></div>
+  </div>
+</footer>
+
+<script src="/dash.js?v=4"></script>
 </body>
 </html>
