@@ -10,7 +10,7 @@ No logins. No credentials. No captchas. No dependencies.
 [![Live dashboard](https://img.shields.io/badge/dashboard-filesignal--watch.onrender.com-1f7a4d?style=for-the-badge)](https://filesignal-watch.onrender.com)
 [![Ready](https://img.shields.io/badge/companion-FileSignal%20Ready-111?style=for-the-badge)](https://filesignal.onrender.com)
 
-![Node](https://img.shields.io/badge/node-%3E%3D20-339933?logo=node.js&logoColor=white)
+![Node](https://img.shields.io/badge/node-%3E%3D22-339933?logo=node.js&logoColor=white)
 ![Tests](https://img.shields.io/badge/tests-12%20passing-brightgreen)
 ![Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)
 ![Credentials](https://img.shields.io/badge/credentials%20stored-none-blue)
