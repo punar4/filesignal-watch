@@ -9,7 +9,7 @@ const { notify, withRetry } = require('../src/notify.js');
 let mode = 'up';
 const fake = http.createServer((req, res) => {
   if (mode === 'up') { res.writeHead(200); res.end('<html>Login</html>'); }
-  else if (mode === 'slow') setTimeout(() => { res.writeHead(200); res.end('ok'); }, 400);
+  else if (mode === 'slow') setTimeout(() => { res.writeHead(200); res.end('ok'); }, 1500);
   else if (mode === 'maint') { res.writeHead(200); res.end('<h1>Portal is under maintenance</h1>'); }
   else if (mode === '503') { res.writeHead(503); res.end(); }
   else if (mode === 'hang') { /* never answer */ }
@@ -20,7 +20,7 @@ test.after(() => { fake.closeAllConnections(); fake.close(); });
 const P = () => ({ id: 'gst', name: 'GST portal', url, returns: ['GSTR-3B', 'GSTR-1'] });
 
 test('classifies up, slow, maintenance, server error and timeout', async () => {
-  const o = { slowMs: 200, timeoutMs: 800 };
+  const o = { slowMs: 1000, timeoutMs: 2500 };
   mode = 'up'; assert.equal((await W.checkOnce(P(), o)).result, 'up');
   mode = 'slow'; assert.equal((await W.checkOnce(P(), o)).result, 'slow');
   mode = 'maint'; assert.equal((await W.checkOnce(P(), o)).result, 'maintenance');
