@@ -1,6 +1,6 @@
 <div align="center">
 
-# FileSignal Watch
+# Portal Watch (part of FileSignal)
 
 **Know when to file.**
 
@@ -56,7 +56,7 @@ On deadline days, the government filing portals slow down or go offline. Someone
 
 ```mermaid
 flowchart LR
-  subgraph W["FileSignal Watch · Node.js, no dependencies"]
+  subgraph W["Portal Watch · Node.js, no dependencies"]
     direction LR
     L["⏱️ Scheduler<br/>every ~3 min, jittered<br/>portals staggered"] --> C["🩺 checkOnce()<br/>one GET of the public page<br/>20 s timeout · reads ≤200 KB"]
     C --> K["🏷️ classify<br/>up · slow · down · maintenance"]
@@ -245,7 +245,7 @@ docker build -t filesignal-watch . && docker run -p 3100:3100 filesignal-watch
 - [x] Last outage shown on every portal card
 - [x] Multi-step checks (a portal is up only if each filing step works)
 - [x] Announced maintenance windows
-- [ ] Read the pending list straight from [FileSignal Ready](https://github.com/punar4/filesignal)
+- [ ] Read the pending list straight from [File Ready (part of FileSignal)](https://github.com/punar4/filesignal)
 - [ ] Outage history: which hours are safest to file
 - [ ] Help with mid-filing failures (session drops, submit errors)
 
