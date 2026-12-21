@@ -7,8 +7,8 @@
 Watches the GST, income tax and TRACES portals and alerts the team the moment one is back up, with the list of clients ready to file.
 No logins. No credentials. No captchas. No dependencies.
 
-[![Live dashboard](https://img.shields.io/badge/dashboard-filesignal--watch.onrender.com-1f7a4d?style=for-the-badge)](https://filesignal-watch.onrender.com)
-[![Ready](https://img.shields.io/badge/companion-FileSignal%20Ready-111?style=for-the-badge)](https://filesignal.onrender.com)
+[![Live dashboard](https://img.shields.io/badge/dashboard-filesignal--watch.punar4.workers.dev-1f7a4d?style=for-the-badge)](https://filesignal-watch.punar4.workers.dev)
+[![Ready](https://img.shields.io/badge/companion-File%20Ready-111?style=for-the-badge)](https://filesignal.punar4.workers.dev)
 
 ![Node](https://img.shields.io/badge/node-%3E%3D22-339933?logo=node.js&logoColor=white)
 ![Tests](https://img.shields.io/badge/tests-12%20passing-brightgreen)
